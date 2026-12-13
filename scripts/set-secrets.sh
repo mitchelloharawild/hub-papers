@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set HUB_TOKEN on every paper repo in papers.yml that has the notify stub.
+# Set PAPERS_HUB_TOKEN on every paper repo in papers.yml that has the notify stub.
 # Usage: scripts/set-secrets.sh [owner/repo ...]   (no args = all such papers)
 # Needs gh (signed in with admin rights on the paper repos) and python3 with
 # PyYAML. Run from the hub's root.
@@ -29,11 +29,11 @@ if [ "${#repos[@]}" -eq 0 ]; then
   exit 0
 fi
 
-read -rsp "HUB_TOKEN: " token; echo
+read -rsp "PAPERS_HUB_TOKEN: " token; echo
 
 failed=0
 for repo in "${repos[@]}"; do
-  if printf '%s' "$token" | gh secret set HUB_TOKEN --repo "$repo"; then
+  if printf '%s' "$token" | gh secret set PAPERS_HUB_TOKEN --repo "$repo"; then
     echo "✓ $repo"
   else
     echo "✗ $repo" >&2; failed=1

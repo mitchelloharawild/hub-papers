@@ -1,5 +1,5 @@
 # Copy to .github/workflows/notify-hub.yml in a paper repo, on its default
-# branch, and set the HUB_TOKEN secret there (scripts/set-secrets.sh in the
+# branch, and set the PAPERS_HUB_TOKEN secret there (scripts/set-secrets.sh in the
 # hub). Each published release then starts the hub's sync within minutes,
 # instead of waiting for the hourly run. Optional: see the hub's
 # _dev/updates.md and _dev/secrets.md.
@@ -12,4 +12,4 @@ jobs:
   notify:
     uses: mitchelloharawild/papers/.github/workflows/notify.yml@main
     secrets:
-      HUB_TOKEN: ${{ secrets.HUB_TOKEN }}
+      HUB_TOKEN: ${{ secrets.PAPERS_HUB_TOKEN }}

@@ -5,7 +5,8 @@
 #
 # This is hub code running in the paper repo. The stub sets `permissions: {}`,
 # so it gets no access to the paper repo; it only uses HUB_TOKEN (Actions:
-# write on the hub).
+# write on the hub), which the stub passes from the paper's PAPERS_HUB_TOKEN
+# secret.
 name: Notify hub (reusable)
 
 on:
