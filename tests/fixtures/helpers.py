@@ -74,7 +74,7 @@ def make_hub(dest: Path) -> Path:
 
 def pin(slug, role, tag, commit, url, released=None, repo=None):
     path = f"_src/{slug}/latest" if role == "latest" else f"_src/{slug}/v/{tag}"
-    name = slug if role == "latest" else f"{slug}/{tag}"
+    name = f"{slug}/latest" if role == "latest" else f"{slug}/v/{tag}"  # as sync.py names them
     return {"name": name, "path": path, "role": role, "tag": tag, "commit": commit,
             "url": url, "released": released,
             "release_url": f"https://github.com/{repo or 'owner/' + slug}/releases/tag/{tag}"}
