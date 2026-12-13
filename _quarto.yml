@@ -8,7 +8,8 @@ project:
     - "!templates/**"
     - "!tests/**"
   resources:
-    - CNAME               # the custom domain, copied to _site/
+    - /CNAME              # the custom domain, copied to _site/ ("/": only the
+                          # root's, not a CNAME a paper or a fixture carries)
 
 execute:
   freeze: auto
@@ -32,9 +33,10 @@ website:
 
 format:
   html:
-    theme:
-      light: cosmo
-      dark: darkly
+    # A single theme name: a light/dark map here breaks every paper that sets
+    # `theme` as a list (e.g. [cosmo, custom.scss] or [brand]) in Quarto
+    # 1.10, which merges the two into an invalid value.
+    theme: cosmo
 
 google-scholar: true          # citation_* meta tags from each paper's metadata
 filters:

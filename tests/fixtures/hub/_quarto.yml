@@ -9,7 +9,7 @@ project:
     - "!templates/**"
     - "!tests/**"
   resources:
-    - CNAME
+    - /CNAME
 
 execute:
   freeze: auto

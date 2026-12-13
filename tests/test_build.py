@@ -143,6 +143,32 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(build.iso("2026-11-02T10:15:00Z"), "2026-11-02T10:15:00Z")
 
 
+class TestHubConfig(unittest.TestCase):
+    """The real _quarto.yml, as build.py relies on it."""
+
+    def setUp(self):
+        self.cfg = yaml.safe_load((helpers.REPO_ROOT / "_quarto.yml").read_text())
+
+    def test_theme_is_not_a_light_dark_map(self):
+        # Quarto 1.10 merges a project theme map with a paper's theme list
+        # (theme: [brand]) into an invalid value, failing the paper.
+        theme = self.cfg["format"]["html"].get("theme")
+        self.assertNotIsInstance(theme, dict)
+
+    def test_cname_from_root_only(self):
+        self.assertIn("/CNAME", self.cfg["project"]["resources"])
+
+    def test_render_list_and_no_profiles(self):
+        render = self.cfg["project"]["render"]
+        for item in ("index.qmd", "about.qmd", "*/**", "!scripts/**", "!templates/**",
+                     "!tests/**"):
+            self.assertIn(item, render)
+        # build.py passes --profile hub-brand; a profile setting here would
+        # change which profiles apply
+        self.assertNotIn("profile", self.cfg)
+        self.assertTrue(self.cfg["website"]["site-url"].endswith("/"))
+
+
 class TestEngineBlock(unittest.TestCase):
     def test_environment(self):
         old = dict(os.environ)
