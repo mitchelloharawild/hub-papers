@@ -653,7 +653,11 @@ def check_target(slug: str, entry: dict, target, current: list[dict]) -> list[di
         return fail("no target pins")
     repo = entry["repo"]
     url = repo_url(repo)
-    on_main = {(p["path"], p["commit"], p["tag"]) for p in current}
+    # Recorded on main = checked when it was recorded. By tag and commit, not
+    # path: when the latest becomes an archived version its path changes, and
+    # if its tag has moved since, resolve keeps the recorded commit
+    # (archived versions never move), which a new check would reject.
+    on_main = {(p["commit"], p["tag"]) for p in current if p.get("url") == url}
     pins, tags = [], set()
     for i, p in enumerate(target):
         if not isinstance(p, dict):
@@ -673,7 +677,7 @@ def check_target(slug: str, entry: dict, target, current: list[dict]) -> list[di
         pins.append(make_pin(slug, role, tag, commit, url, p.get("released"), p.get("release_url")))
 
     for p in pins:
-        if (p["path"], p["commit"], p["tag"]) in on_main:
+        if (p["commit"], p["tag"]) in on_main:
             continue
         tag = p["tag"]
         try:

@@ -647,8 +647,21 @@ class TestApply(HubRepo):
         paths = [c[1] for c in self.gh.calls if c[0] == "api"]
         self.assertTrue(all("o/a" in p for p in paths), paths)
         self.assertTrue(any("releases/tags/v2" in p for p in paths))
-        # v1 (archived from latest) is checked too: its path is new
-        self.assertTrue(any("releases/tags/v1" in p for p in paths))
+        # v1 (archived from latest) isn't: its tag and commit are on main
+        self.assertFalse(any("releases/tags/v1" in p for p in paths))
+
+    def test_old_latest_archived_after_its_tag_moved(self):
+        # resolve keeps an archived version at its recorded commit when the
+        # tag moved; apply must accept that pin rather than hold the paper
+        self.gh.repos["o/a"][0]["commit"] = sha(99)
+        sync._commit_cache.clear()
+        pins = self.resolve()
+        self.assertEqual([(p["tag"], p["commit"]) for p in pins["papers"]["a"]["target"]],
+                         [("v2", sha(2)), ("v1", sha(1))])
+        rc, _ = self.apply({"a": "updated"}, pins=pins)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.recorded()["a"], [("_src/a/latest", sha(2), "v2"),
+                                                ("_src/a/v/v1", sha(1), "v1")])
 
     def test_api_failure_is_an_error(self):
         Path("pins.json").write_text(json.dumps(self.pins))
