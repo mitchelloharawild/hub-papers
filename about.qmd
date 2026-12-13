@@ -1,0 +1,21 @@
+---
+title: About
+---
+
+This site collects papers by
+[Mitchell O'Hara-Wild](https://mitchelloharawild.com).
+
+Each paper is written in its own GitHub repository and published here from
+its GitHub releases. Every paper page links to the paper's repository and to
+the release it was rendered from.
+
+The PDF and other downloadable files of a release are built once, when the
+release is first published here, and don't change afterwards. Web pages are
+rendered again when the site is rebuilt, so their layout and navigation can
+change, but their content stays that of the release.
+
+For some papers, earlier releases are kept online at their own addresses, and
+each such page says which version it shows.
+
+The source of this site is at
+[github.com/mitchelloharawild/papers](https://github.com/mitchelloharawild/papers).

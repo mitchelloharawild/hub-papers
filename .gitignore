@@ -1,0 +1,25 @@
+# Everything at the root is generated (staged papers <slug>/, _site/,
+# _freeze/, _listing.yml, _data/, pins.json, outcome.json, _outputs/, …)
+# unless it is listed below. _dev/ (working notes) is deliberately not listed.
+/*
+!/.gitignore
+!/.gitmodules
+!/.github/
+!/CNAME
+!/README.md
+!/papers.yml
+!/requirements.txt
+!/_quarto.yml
+!/index.qmd
+!/about.qmd
+!/styles.scss
+!/_filters/
+!/_canary/
+!/_src/
+!/scripts/
+!/templates/
+!/tests/
+
+# inside the allowed folders
+__pycache__/
+.quarto/

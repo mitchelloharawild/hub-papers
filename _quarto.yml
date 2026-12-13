@@ -1,0 +1,41 @@
+project:
+  type: website
+  render:
+    - index.qmd
+    - about.qmd
+    - "*/**"              # every staged paper folder, <slug>/
+    - "!scripts/**"       # the hub's own folders
+    - "!templates/**"
+    - "!tests/**"
+  resources:
+    - CNAME               # the custom domain, copied to _site/
+
+execute:
+  freeze: auto
+
+website:
+  title: Papers
+  site-url: https://papers.mitchelloharawild.com/
+  search: true
+  navbar:
+    left:
+      - text: Papers
+        href: index.qmd
+      - about.qmd
+    right:
+      - icon: github
+        href: https://github.com/mitchelloharawild/papers
+        aria-label: Source repository on GitHub
+  page-footer:
+    left: "[Mitchell O'Hara-Wild](https://mitchelloharawild.com)"
+    right: "[Source on GitHub](https://github.com/mitchelloharawild/papers)"
+
+format:
+  html:
+    theme:
+      light: cosmo
+      dark: darkly
+
+google-scholar: true          # citation_* meta tags from each paper's metadata
+filters:
+  - _filters/versions.lua      # version notice on papers that keep versions

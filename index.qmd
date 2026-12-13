@@ -1,0 +1,16 @@
+---
+title: Papers
+listing:
+  type: table
+  # Both files are written by scripts/build.py (see _dev/interfaces.md).
+  # The leading "./" is needed: Quarto skips listing paths starting with "_".
+  # A missing file is only a warning, so the hub renders before any build.
+  contents:
+    - ./_data/papers.yml
+    - ./_data/links.yml
+  sort: "released desc"
+  categories: true
+  fields: [date, title, author, categories, version]
+  field-display-names:
+    version: Version
+---
