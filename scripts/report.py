@@ -273,7 +273,7 @@ class Reporter:
             if marks:
                 slug, tag = marks[-1]
                 found.append({"number": item["number"], "state": item["state"],
-                              "slug": slug, "tag": tag})
+                              "slug": slug, "tag": tag, "title": item.get("title")})
         found.sort(key=lambda i: i["number"])
         return found
 
@@ -309,13 +309,22 @@ class Reporter:
         if created and created.get("number"):
             self.actions[-1] = ("create", f"opened #{created['number']} '{title}'")
 
-    def update(self, number, slug, paper, skip=None):
+    def update(self, issue, slug, paper, skip=None):
+        number = issue["number"]
         tag = skip["tag"] if skip is not None else paper["target_tag"]
         self.note("update", f"update #{number} ({slug} {tag})")
         if self.dry_run:
             return
-        api("PATCH", f"repos/{self.repo}/issues/{number}",
-            {"body": issue_body(slug, paper, self.pins, self.outcome, skip)})
+        data = {"body": issue_body(slug, paper, self.pins, self.outcome, skip)}
+        # A release held as the latest can come back as a skipped archived
+        # version (and the other way round, with `ref`): keep the hub's own
+        # titles in step, but never a title someone edited.
+        ours = {f"{slug} {tag} is held back", f"{slug} {tag} isn't published",
+                f"{slug} {tag} (archived) isn't published"}
+        title = issue_title(slug, paper, skip)
+        if issue.get("title") in ours and issue.get("title") != title:
+            data["title"] = title
+        api("PATCH", f"repos/{self.repo}/issues/{number}", data)
 
     def close(self, number, slug, tag, reason, completed):
         self.note("close", f"close #{number} ({slug} {tag}): {reason}")
@@ -404,7 +413,7 @@ class Reporter:
             mine = [i for i in issues if (i["slug"], i["tag"]) == key]
             open_ = [i for i in mine if i["state"] == "open"]
             if open_:
-                self.update(open_[0]["number"], slug, paper, skip)
+                self.update(open_[0], slug, paper, skip)
             elif mine:
                 self.log(f"#{mine[0]['number']} ({slug} {key[1]}) was closed by hand; left alone")
                 self.actions.append(("leave", f"left #{mine[0]['number']} closed ({slug} {key[1]})"))

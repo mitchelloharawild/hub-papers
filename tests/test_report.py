@@ -328,6 +328,19 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(fake.issues[2]["state"], "open")
         self.assertEqual(fake.calls[-1][:2], ("PATCH", f"repos/{REPO}/issues/2"))
 
+    def test_held_issue_becomes_skipped_issue(self):
+        # v1.1.0 was held as the latest; v1.2.0 fixed it and v1.1.0 is skipped
+        fake = FakeGitHub([{"body": "<!-- hub-held: p v1.1.0 -->",
+                            "title": "p v1.1.0 is held back"},
+                           {"body": "<!-- hub-held: p v1.1.0 -->", "title": "mine",
+                            "state": "closed"}])
+        pins = self.versions_pins(["v1.0.0"], ["v1.2.0", "v1.0.0", "v1.1.0"])
+        self.run_report(fake, outcome({"p": self.skipped_result()}), pins)
+        self.assertEqual(len(fake.issues), 2)
+        self.assertEqual(fake.issues[1]["state"], "open")
+        self.assertEqual(fake.issues[1]["title"], "p v1.1.0 (archived) isn't published")
+        self.assertIn("v1.1.0 is stale", fake.issues[1]["body"])
+
     def test_skipped_on_unchanged_paper(self):
         # every new version skipped: the paper stays at its pins, "unchanged"
         fake = FakeGitHub()
