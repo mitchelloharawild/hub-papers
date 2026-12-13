@@ -1,0 +1,340 @@
+# Papers hub: resolve → build → commit → deploy → report.
+# Design: _dev/updates.md; contracts between the scripts: _dev/interfaces.md.
+#
+# Every run reconciles every paper against papers.yml and the papers' GitHub
+# releases. Triggers are only hints to run now.
+name: sync
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: Paper whose release started this run (logged only)
+        required: false
+        type: string
+      rebuild:
+        description: Build and deploy even if no paper changed
+        type: boolean
+        default: true
+  push:
+    branches: [main]             # papers.yml, scripts, decoration
+  pull_request:                  # build only: check that the site still renders
+  schedule:
+    - cron: "23 * * * *"         # hourly: picks up releases
+
+concurrency:
+  group: sync-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  # Decide the target pins. No submodules, no Quarto, no paper code.
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.resolve.outputs.changed }}
+      base: ${{ steps.base.outputs.sha }}
+    steps:
+      - name: Log the paper that started this run
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          INPUT_REPO: ${{ inputs.repo }}
+        run: |
+          # The input is a hint only: it is never used for anything but this line.
+          if [ -z "$INPUT_REPO" ]; then
+            echo "Started by hand."
+          elif [[ "$INPUT_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "Started by a release of $INPUT_REPO."
+          else
+            # Not echoed: it could carry workflow commands.
+            echo "::warning::Ignoring an invalid 'repo' input (expected owner/name)."
+          fi
+
+      # Jobs check out main explicitly, so re-running an old run can't use an
+      # old tree. Pull requests use the pull request's merge commit.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+          persist-credentials: false
+
+      - name: Record the base commit
+        id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - run: python -m pip install -r requirements.txt
+
+      - name: Resolve target pins
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/sync.py resolve --out pins.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pins
+          path: pins.json
+          if-no-files-found: error
+
+  # Render the site. Read-only: paper code (filters, extensions) runs here.
+  build:
+    needs: resolve
+    if: >-
+      needs.resolve.outputs.changed == 'true'
+      || github.event_name == 'push'
+      || github.event_name == 'pull_request'
+      || (github.event_name == 'workflow_dispatch' && inputs.rebuild)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      deploy_ok: ${{ steps.build.outputs.deploy_ok }}
+      fatal: ${{ steps.build.outputs.fatal }}
+      has_outputs: ${{ steps.new-outputs.outputs.any }}
+    steps:
+      # The exact tree resolve saw. Submodules are not checked out here:
+      # build.py fetches each paper's submodules itself, at the target pins
+      # in pins.json and at the current pins when it falls back.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.base }}
+          persist-credentials: false
+          submodules: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: pins
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - run: python -m pip install -r requirements.txt
+
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: ${{ vars.QUARTO_VERSION || 'release' }}
+          tinytex: true
+
+      # Blocks the engines and proves it with the canaries, stages and renders
+      # each paper, fills in stored outputs, falls back where needed.
+      # Exits non-zero only for a hub problem (fatal).
+      - name: Build the site
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}   # read-only: downloads stored outputs
+        run: python scripts/build.py --pins pins.json
+
+      - name: Check for newly built outputs
+        id: new-outputs
+        if: always()
+        run: |
+          if [ -d _outputs ] && [ -n "$(find _outputs -type f -print -quit)" ]; then
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "any=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: outcome
+          path: outcome.json
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v7
+        if: steps.new-outputs.outputs.any == 'true'
+        with:
+          name: outputs
+          path: _outputs/
+          if-no-files-found: error
+
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: _site
+
+      # Pull requests have no report job (no write access, no issues). Summarise
+      # here instead, and fail the check if the change would refuse a deploy.
+      # The dry run only reads, and goes on without the issue list if it can't
+      # read it.
+      - name: Report (pull request, dry run)
+        if: github.event_name == 'pull_request' && !cancelled() && hashFiles('outcome.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python scripts/report.py --outcome outcome.json --pins pins.json
+          --repo "$GITHUB_REPOSITORY" --dry-run
+
+  # Record the pins of papers that rendered, push, store new outputs.
+  # Never checks out paper code.
+  commit:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    outputs:
+      superseded: ${{ steps.apply.outputs.superseded }}
+      committed: ${{ steps.apply.outputs.committed }}
+      head: ${{ steps.apply.outputs.head }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          submodules: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: pins
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: outcome
+
+      - uses: actions/download-artifact@v8
+        if: needs.build.outputs.has_outputs == 'true'
+        with:
+          name: outputs
+          path: _outputs
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - run: python -m pip install -r requirements.txt
+
+      - name: Set the git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Record pins and push
+        id: apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/sync.py apply --pins pins.json --outcome outcome.json
+
+      - name: Store newly built outputs as hub releases
+        if: steps.apply.outputs.superseded == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.apply.outputs.head }}
+        run: |
+          mkdir -p _outputs
+          python scripts/sync.py publish-outputs --pins pins.json \
+            --outcome outcome.json --outputs _outputs --target "$HEAD_SHA"
+
+  # Publish the site, only if main is still what was built on and no
+  # previously published paper was dropped.
+  deploy:
+    needs: [build, commit]
+    if: >-
+      github.event_name != 'pull_request'
+      && needs.commit.outputs.superseded == 'false'
+      && needs.build.outputs.deploy_ok == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  # Issues for held papers, and the run summary. Runs after deploy, even if
+  # it was skipped, whenever build ran. Fails only for hub problems.
+  report:
+    needs: [build, commit, deploy]
+    if: >-
+      always()
+      && github.event_name != 'pull_request'
+      && (needs.build.result == 'success' || needs.build.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+          submodules: false
+
+      # Missing artifacts are reported by report.py, not by a failed download.
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: pins
+
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: outcome
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - run: python -m pip install -r requirements.txt
+
+      - name: Summarise commit and deploy
+        env:
+          BUILD: ${{ needs.build.result }}
+          COMMIT: ${{ needs.commit.result }}
+          DEPLOY: ${{ needs.deploy.result }}
+          SUPERSEDED: ${{ needs.commit.outputs.superseded }}
+          COMMITTED: ${{ needs.commit.outputs.committed }}
+          HEAD_SHA: ${{ needs.commit.outputs.head }}
+          DEPLOY_OK: ${{ needs.build.outputs.deploy_ok }}
+        run: |
+          {
+            echo "## Jobs"
+            echo
+            echo "- build: $BUILD"
+            echo "- commit: $COMMIT (committed: ${COMMITTED:-n/a}, superseded: ${SUPERSEDED:-n/a}${HEAD_SHA:+, main at ${HEAD_SHA:0:7}})"
+            echo "- deploy: $DEPLOY"
+            if [ "$SUPERSEDED" = "true" ]; then
+              echo
+              echo "main moved during this run, so nothing was committed or deployed. The run started by that push finishes the job."
+            elif [ "$BUILD" = "success" ] && [ "$DEPLOY_OK" != "true" ]; then
+              echo
+              echo "**Deploy refused:** the live site was left as it was (see below)."
+            fi
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report held papers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python scripts/report.py --outcome outcome.json --pins pins.json
+          --repo "$GITHUB_REPOSITORY"
+
+  # Scheduled workflows are disabled after 60 days without activity in a
+  # public repo, and the hub only commits when something changes. Enabling
+  # the (already enabled) workflow through the API keeps the schedule alive.
+  keepalive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the hourly schedule enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/sync.yml/enable"

@@ -1,0 +1,34 @@
+# Reusable workflow, called from a paper repo's notify-hub.yml stub (copied
+# from templates/notify-hub.yml) when the paper publishes a release. It starts
+# the hub's sync workflow straight away instead of waiting for the hourly run.
+# See _dev/updates.md "Optional release notification" and _dev/secrets.md.
+#
+# This is hub code running in the paper repo. The stub sets `permissions: {}`,
+# so it gets no access to the paper repo; it only uses HUB_TOKEN (Actions:
+# write on the hub).
+name: Notify hub (reusable)
+
+on:
+  workflow_call:
+    secrets:
+      HUB_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      # In a called workflow, the github context belongs to the caller, so
+      # github.repository names the paper. rebuild=false: a release the hub
+      # doesn't take (a prerelease, a paper held with ref:) stops after resolve.
+      - name: Start the hub's sync workflow
+        env:
+          GH_TOKEN: ${{ secrets.HUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh workflow run sync.yml --repo mitchelloharawild/papers --ref main \
+            -f repo="$REPO" -f rebuild=false
