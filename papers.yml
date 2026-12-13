@@ -1,0 +1,24 @@
+# Papers published on the hub. Edit this file only; .gitmodules and _src/ are
+# generated from it by scripts/sync.py.
+#
+# Fields of an entry (only `repo` is required, for a rendered paper):
+#   repo:           owner/name of the paper's GitHub repository
+#   slug:           folder at the site root, <slug>/ (default: repository name;
+#                   must match ^[a-z0-9][a-z0-9-]*$ and not be a hub file name)
+#   file:           main document, if not found automatically
+#   ref:            hold the paper at this release tag
+#   versions:       false (default), all, or a list of tags to keep online at
+#                   <slug>/v/<tag>/
+#   prereleases:    true to count prereleases as releases (default false)
+#   release-assets: true to use files attached to the paper's release
+#                   (default false)
+#   mode:           render (default) or link (listed only, needs url and
+#                   metadata.title)
+#   url:            where a link entry points
+#   metadata:       listing metadata (link), or extra metadata (render)
+#
+# A paper with no published release yet is skipped until its first release.
+
+papers:
+  - repo: mitchelloharawild/paper-quarto-opr
+    slug: quarto-opr
