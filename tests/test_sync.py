@@ -887,5 +887,19 @@ class TestPublishOutputs(HubRepo):
         self.assertEqual(self.gh.calls, [])
 
 
+class TestRepoUrlBase(unittest.TestCase):
+    def test_default_is_github(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HUB_REPO_URL_BASE", None)
+            self.assertEqual(sync.repo_url("o/p"), "https://github.com/o/p.git")
+            self.assertEqual(sync.repo_from_url("https://github.com/o/p.git"), "o/p")
+
+    def test_override_for_rehearsals(self):
+        with mock.patch.dict(os.environ, {"HUB_REPO_URL_BASE": "file:///tmp/repos/"}):
+            self.assertEqual(sync.repo_url("o/p"), "file:///tmp/repos/o/p.git")
+            self.assertEqual(sync.repo_from_url("file:///tmp/repos/o/p.git"), "o/p")
+            self.assertIsNone(sync.repo_from_url("https://github.com/o/p.git"))
+
+
 if __name__ == "__main__":
     unittest.main()

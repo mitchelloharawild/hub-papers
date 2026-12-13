@@ -134,13 +134,26 @@ def gh_api(path: str, *, paginate: bool = False, raw: bool = False):
     return data
 
 
+GITHUB_URL_BASE = "https://github.com"
+
+
+def repo_url_base() -> str:
+    """Where paper repos are cloned from: https://github.com.
+
+    HUB_REPO_URL_BASE replaces it, for local rehearsals and tests only (e.g.
+    file:///tmp/repos, holding <owner>/<name>.git). The workflows never set it.
+    """
+    return (os.environ.get("HUB_REPO_URL_BASE") or GITHUB_URL_BASE).rstrip("/")
+
+
 def repo_url(repo: str) -> str:
-    """Clone URL recorded for a paper repo (tests may replace this)."""
-    return f"https://github.com/{repo}.git"
+    """Clone URL recorded for a paper repo."""
+    return f"{repo_url_base()}/{repo}.git"
 
 
 def repo_from_url(url: str | None) -> str | None:
-    m = re.match(r"^https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url or "")
+    m = re.match(r"^" + re.escape(repo_url_base()) + r"/([\w.-]+/[\w.-]+?)(?:\.git)?/?$",
+                 url or "")
     return m.group(1) if m else None
 
 
