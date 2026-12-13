@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage one paper: its pinned sources in _src/ become a folder of the hub.
 
-    scripts/stage.py <slug> --pins pins.json [--which target|current]
+    scripts/stage.py <slug> --pins pins.json [--which target|current] [--no-git]
 
 For the paper's latest version, and for each version kept online, this:
 
@@ -11,7 +11,10 @@ For the paper's latest version, and for each version kept online, this:
    documents the paper's own project wouldn't render;
 2. writes ``_metadata.yml`` from the paper's ``_quarto.yml`` plus the hub
    fields (see _dev/interfaces.md, "Staged metadata");
-3. copies the frozen results to ``_freeze/<slug>[/v/<tag>]/``.
+3. copies the frozen results to ``_freeze/<slug>[/v/<tag>]/``;
+4. makes the folder a git repository at the pin's commit (``link_git``), so
+   that filters which read git (``git rev-parse HEAD``, tags, the document's
+   path in its repository) see the paper's repository, not the hub's.
 
 The empty marker file ``<slug>/.hub-staged`` says the folder was made here.
 A folder ``<slug>/`` without it is never touched.
@@ -34,6 +37,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -469,11 +473,70 @@ def stage_folder(root: Path, slug: str, spec: dict, entry: dict, versions: list[
     return {"dest": dest, "meta": meta, "cfg": cfg, "project": project, "src": src}
 
 
+# Variables that would point git at another repository than the one it finds.
+GIT_ENV_DROP = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES"}
+
+
+def git_out(*args: str, cwd: Path, check: bool = True) -> str | None:
+    env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_DROP}
+    p = subprocess.run(["git", "-c", "init.defaultBranch=main", *args], cwd=cwd, env=env,
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        if check:
+            raise StageError(f"git {' '.join(args)} in {cwd} failed: "
+                             f"{(p.stderr or p.stdout).strip()}")
+        return None
+    return p.stdout.strip()
+
+
+def link_git(src: Path, dest: Path, commit: str | None, tag: str, label: str) -> None:
+    """Make the staged folder ``dest`` a git repository at the pin's commit.
+
+    The staged copy lives inside the hub's working tree, so git run from it
+    would otherwise find the hub's repository. The new repository borrows the
+    objects of the pin's checkout ``src`` (``objects/info/alternates``, as
+    ``git clone --shared`` does, read only), so nothing is fetched or copied.
+    It gets the checkout's shallow boundary (``git log`` works in a depth-1
+    pin), a tag ref for the pin's tag, and an index read from ``HEAD``, so
+    ``git status`` shows only what stage changed.
+    """
+    if not commit:
+        raise StageError(f"{label}: the pin has no commit")
+    top = git_out("rev-parse", "--show-toplevel", cwd=src, check=False)
+    if top is None or Path(top).resolve() != src.resolve():
+        raise StageError(f"{label}: {src} isn't a git checkout of its own")
+    head = git_out("rev-parse", "--verify", "-q", "HEAD", cwd=src, check=False)
+    if head != commit:
+        raise StageError(f"{label}: the checkout is at {head or 'no commit'}, "
+                         f"not the pinned {commit}")
+    objects = git_out("rev-parse", "--path-format=absolute", "--git-path", "objects", cwd=src)
+    shallow = git_out("rev-parse", "--path-format=absolute", "--git-path", "shallow", cwd=src)
+    if (dest / ".git").exists():
+        raise StageError(f"{label}: {dest}/.git exists already")
+    git_out("init", "-q", str(dest), cwd=dest)
+    (dest / ".git/objects/info/alternates").write_text(objects + "\n", encoding="utf-8")
+    if Path(shallow).is_file():
+        shutil.copy2(shallow, dest / ".git/shallow")
+    git_out("update-ref", "--no-deref", "HEAD", commit, cwd=dest)
+    if git_out("check-ref-format", f"refs/tags/{tag}", cwd=dest, check=False) is not None:
+        git_out("update-ref", f"refs/tags/{tag}", commit, cwd=dest)
+    git_out("read-tree", "HEAD", cwd=dest)
+    # The result must be the paper's commit, its project, and readable history.
+    if git_out("rev-parse", "--verify", "-q", "HEAD", cwd=dest, check=False) != commit:
+        raise StageError(f"{label}: the staged repository's HEAD isn't {commit}")
+    if git_out("cat-file", "-e", "HEAD:_quarto.yml", cwd=dest, check=False) is None:
+        raise StageError(f"{label}: _quarto.yml isn't at the root of {commit}")
+    git_out("log", "-1", "--format=%H", cwd=dest)
+
+
 def stage(slug: str, pins_doc: dict, which: str = "target", root: Path | None = None,
-          log=None) -> dict:
+          log=None, git: bool = True) -> dict:
     """Stage one paper. Returns {"main": <doc>, "folders": [...]}.
 
-    Raises StageError for anything wrong with the paper or its pins.
+    With ``git`` (the default), each version folder is made a git repository
+    at its pin (``link_git``); the pins' paths must be checkouts of their
+    commits. Raises StageError for anything wrong with the paper or its pins.
     """
     root = Path(root or hub_root())
     log = log or (lambda msg: print(msg, file=sys.stderr))
@@ -544,6 +607,11 @@ def stage(slug: str, pins_doc: dict, which: str = "target", root: Path | None = 
 
         # 3. frozen results
         copy_freeze(info["src"] / "_freeze", root / "_freeze" / spec["folder"])
+
+        # 4. the folder as a git repository at its pin
+        if git:
+            link_git(info["src"], info["dest"], spec["pin"].get("commit"), spec["pin"]["tag"],
+                     f"{slug} {spec['pin']['tag']}")
         staged.append({"folder": spec["folder"], "tag": spec["pin"]["tag"],
                        "commit": spec["pin"].get("commit"), "archived": spec["archived"],
                        "permanent": spec["permanent"], "brand": brand})
@@ -561,9 +629,12 @@ def main(argv=None) -> int:
     ap.add_argument("slug")
     ap.add_argument("--pins", default="pins.json")
     ap.add_argument("--which", choices=["target", "current"], default="target")
+    ap.add_argument("--no-git", action="store_true",
+                    help="don't make the version folders git repositories (sources that "
+                         "aren't checkouts of their pins)")
     args = ap.parse_args(argv)
     try:
-        result = stage(args.slug, load_pins(Path(args.pins)), args.which)
+        result = stage(args.slug, load_pins(Path(args.pins)), args.which, git=not args.no_git)
     except StageError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

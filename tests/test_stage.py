@@ -1,4 +1,4 @@
-"""Tests for scripts/stage.py. Fast: no Quarto, no git, no network."""
+"""Tests for scripts/stage.py. Fast: no Quarto, no network. Only TestGit uses git."""
 
 import json
 import os
@@ -46,7 +46,7 @@ class StageTestCase(unittest.TestCase):
         return doc
 
     def stage(self, slug, doc, which="target"):
-        return stage.stage(slug, doc, which, root=self.hub, log=lambda m: None)
+        return stage.stage(slug, doc, which, root=self.hub, log=lambda m: None, git=False)
 
     def meta(self, folder):
         return yaml.safe_load((self.hub / folder / "_metadata.yml").read_text())
@@ -225,7 +225,8 @@ class TestPaperB(StageTestCase):
     def test_cli_writes_brand_profile(self):
         (self.hub / "pins.json").write_text(json.dumps(self.doc))
         r = subprocess.run([sys.executable, str(helpers.SCRIPTS / "stage.py"), "paper-b",
-                            "--pins", "pins.json"], cwd=self.hub, capture_output=True, text=True)
+                            "--pins", "pins.json", "--no-git"],
+                           cwd=self.hub, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("--profile hub-brand", r.stdout)
         self.assertEqual(yaml.safe_load((self.hub / "_quarto-hub-brand.yml").read_text()),
@@ -346,3 +347,87 @@ class TestRules(StageTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGit(StageTestCase):
+    """Each version folder becomes a git repository at its pin's commit."""
+
+    def setUp(self):
+        super().setUp()
+        self.origin = self.tmp / "origin"
+        self.commits = {}
+        for tag in ("v1.0.0", "v1.1.0"):
+            if self.origin.exists():
+                for p in self.origin.iterdir():
+                    if p.name != ".git":
+                        shutil.rmtree(p) if p.is_dir() else p.unlink()
+            shutil.copytree(helpers.PAPERS / "paper-a" / tag, self.origin, dirs_exist_ok=True)
+            if not (self.origin / ".git").exists():
+                helpers.git("init", "-q", cwd=self.origin)
+            helpers.git("add", "-A", cwd=self.origin)
+            helpers.git("commit", "-q", "-m", tag, cwd=self.origin)
+            helpers.git("tag", tag, cwd=self.origin)
+            self.commits[tag] = helpers.git("rev-parse", "HEAD", cwd=self.origin)
+        url = self.origin.as_uri()
+        self.checkout("latest", "v1.1.0", url)
+        self.checkout("archived", "v1.0.0", url)
+        self.doc = self.pins("paper-a", [
+            helpers.pin("paper-a", "latest", "v1.1.0", self.commits["v1.1.0"], url),
+            helpers.pin("paper-a", "archived", "v1.0.0", self.commits["v1.0.0"], url),
+        ], versions="all")
+
+    def checkout(self, role, tag, url):
+        """A depth-1 checkout of the tag's commit, as build.ensure_checkout makes."""
+        path = self.src("paper-a", role, tag)
+        helpers.git("init", "-q", cwd=path)
+        helpers.git("-c", "protocol.file.allow=always", "fetch", "-q", "--depth", "1", url,
+                    self.commits[tag], cwd=path)
+        helpers.git("checkout", "-q", "--detach", self.commits[tag], cwd=path)
+        return path
+
+    def stage(self, slug, doc, which="target"):
+        return stage.stage(slug, doc, which, root=self.hub, log=lambda m: None)
+
+    def test_folders_are_repositories_at_their_pins(self):
+        self.stage("paper-a", self.doc)
+        for folder, tag in [("paper-a", "v1.1.0"), ("paper-a/v/v1.1.0", "v1.1.0"),
+                            ("paper-a/v/v1.0.0", "v1.0.0")]:
+            d = self.hub / folder
+            c = self.commits[tag]
+            self.assertEqual(helpers.git("rev-parse", "--show-toplevel", cwd=d),
+                             str(d.resolve()), folder)
+            self.assertEqual(helpers.git("rev-parse", "HEAD", cwd=d), c, folder)
+            self.assertEqual(helpers.git("rev-parse", f"refs/tags/{tag}^{{commit}}", cwd=d), c)
+            # history is readable in a depth-1 pin
+            self.assertEqual(helpers.git("log", "--format=%H", cwd=d), c)
+            # the main document is in HEAD at its path in the paper's repository
+            self.assertEqual(helpers.git("ls-tree", "--name-only", "HEAD", "--", "index.qmd",
+                                         cwd=d), "index.qmd")
+            # the index is HEAD's, so status shows only what stage changed
+            status = helpers.git("status", "--porcelain", "--untracked-files=no", cwd=d)
+            self.assertIn(" D _quarto.yml", status.splitlines())
+
+    def test_pin_checkout_untouched(self):
+        pin = self.hub / "_src/paper-a/latest"
+        before = sorted(p.relative_to(pin) for p in (pin / ".git").rglob("*"))
+        self.stage("paper-a", self.doc)
+        self.assertEqual(helpers.git("status", "--porcelain", cwd=pin), "")
+        after = sorted(p.relative_to(pin) for p in (pin / ".git").rglob("*"))
+        self.assertEqual(before, after)
+
+    def test_restage(self):
+        self.stage("paper-a", self.doc)
+        self.stage("paper-a", self.doc)
+        self.assertEqual(helpers.git("rev-parse", "HEAD", cwd=self.hub / "paper-a"),
+                         self.commits["v1.1.0"])
+
+    def test_checkout_not_at_pin(self):
+        pins = self.doc["papers"]["paper-a"]["target"]
+        pins[0]["commit"] = self.commits["v1.0.0"]
+        with self.assertRaisesRegex(stage.StageError, "not the pinned"):
+            self.stage("paper-a", self.doc)
+
+    def test_sources_not_a_checkout(self):
+        shutil.rmtree(self.hub / "_src/paper-a/v/v1.0.0/.git")
+        with self.assertRaisesRegex(stage.StageError, "isn't a git checkout of its own"):
+            self.stage("paper-a", self.doc)
