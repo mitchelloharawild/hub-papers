@@ -1,0 +1,19 @@
+---
+title: "Fixture paper B"
+author: "Another Author"
+date: 2026-02-01
+description: "A paper with no code, a brand, and its own PDF link."
+categories: [brand]
+format:
+  html:
+    theme: [brand]
+    format-links: false
+    other-links:
+      - text: PDF version
+        href: paper.pdf
+  typst: default
+---
+
+This paper has no executable code. FILTERTOKEN
+
+![A figure from the sources.](figures/dot.svg)

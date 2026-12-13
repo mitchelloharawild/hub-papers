@@ -1,0 +1,8 @@
+color:
+  palette:
+    brandgreen: "#0b6e4f"
+  primary: brandgreen
+  foreground: "#102030"
+typography:
+  base:
+    family: DejaVu Serif

@@ -1,0 +1,11 @@
+---
+title: "Canary: Python"
+jupyter: python3
+---
+
+This document has no frozen results. On the hub it must fail to render,
+because Python is blocked. If it renders, code can run and the build stops.
+
+```{python}
+print("Python ran")
+```

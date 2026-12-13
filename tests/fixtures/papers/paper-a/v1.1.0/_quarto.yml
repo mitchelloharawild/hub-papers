@@ -1,0 +1,15 @@
+project:
+  type: default
+
+execute:
+  freeze: auto
+  echo: false
+
+bibliography: references.bib
+
+format:
+  html:
+    toc: true
+  typst:
+    papersize: a4
+  docx: default

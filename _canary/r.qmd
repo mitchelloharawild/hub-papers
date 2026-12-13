@@ -1,0 +1,11 @@
+---
+title: "Canary: R"
+engine: knitr
+---
+
+This document has no frozen results. On the hub it must fail to render,
+because R is blocked. If it renders, code can run and the build stops.
+
+```{r}
+cat("R ran\n")
+```

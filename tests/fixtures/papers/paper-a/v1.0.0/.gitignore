@@ -1,0 +1,7 @@
+/.quarto/
+/*.html
+/*.pdf
+/*.docx
+/*_files/
+
+**/*.quarto_ipynb

@@ -1,0 +1,8 @@
+project:
+  type: default
+  output-dir: _site
+  render:
+    - paper.qmd
+
+filters:
+  - token

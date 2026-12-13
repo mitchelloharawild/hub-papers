@@ -1,0 +1,26 @@
+---
+title: "Fixture paper A"
+author: "Test Author"
+date: 2026-01-01
+abstract: "A small knitr paper used to test the papers hub."
+keywords: [testing, knitr]
+---
+
+```{r}
+#| label: setup
+x <- c(3, 1, 4, 1, 5, 9, 2, 6)
+```
+
+The mean of the data is `r mean(x)`, as forecasters say [@fpp3].
+
+```{r}
+#| label: fig-data
+#| fig-cap: "The data."
+#| fig-width: 3
+#| fig-height: 2
+#| dpi: 72
+par(mar = c(4, 4, 1, 1))
+plot(x, type = "b")
+```
+
+See @fig-data.

@@ -1,0 +1,17 @@
+{
+  "hash": "51b9dbff7367b2a90eca1e40e76d1925",
+  "result": {
+    "engine": "knitr",
+    "markdown": "---\ntitle: \"Fixture paper A\"\nauthor: \"Test Author\"\ndate: 2026-01-01\nabstract: \"A small knitr paper used to test the papers hub.\"\nkeywords: [testing, knitr]\n---\n\n\n::: {.cell}\n\n:::\n\n\nIn version 1.1.0, the mean of the data is 4.6666667, as forecasters say [@fpp3].\n\n\n::: {.cell}\n::: {.cell-output-display}\n![The data.](index_files/figure-docx/fig-data-1.png){#fig-data}\n:::\n:::\n\n\nSee @fig-data.\n",
+    "supporting": [
+      "index_files/figure-docx"
+    ],
+    "filters": [
+      "rmarkdown/pagebreak.lua"
+    ],
+    "includes": {},
+    "engineDependencies": {},
+    "preserve": null,
+    "postProcess": false
+  }
+}

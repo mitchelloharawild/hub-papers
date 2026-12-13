@@ -1,0 +1,10 @@
+---
+title: Papers
+listing:
+  type: table
+  contents:
+    - ./_data/papers.yml
+    - ./_data/links.yml
+  sort: "released desc"
+  fields: [date, title, author, categories, version]
+---

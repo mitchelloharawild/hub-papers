@@ -1,0 +1,29 @@
+# A minimal hub website for the tests (the real one is the hub's _quarto.yml).
+project:
+  type: website
+  render:
+    - index.qmd
+    - about.qmd
+    - "*/**"
+    - "!scripts/**"
+    - "!templates/**"
+    - "!tests/**"
+  resources:
+    - CNAME
+
+execute:
+  freeze: auto
+
+website:
+  title: Papers
+  site-url: https://papers.example.org/
+  search: true
+  navbar:
+    left:
+      - text: Papers
+        href: index.qmd
+      - about.qmd
+
+format:
+  html:
+    theme: cosmo

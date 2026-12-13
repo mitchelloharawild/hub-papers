@@ -1,0 +1,11 @@
+---
+title: "Canary: Julia"
+engine: julia
+---
+
+This document has no frozen results. On the hub it must fail to render,
+because Julia is blocked. If it renders, code can run and the build stops.
+
+```{julia}
+println("Julia ran")
+```
