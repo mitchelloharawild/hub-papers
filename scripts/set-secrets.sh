@@ -29,7 +29,15 @@ if [ "${#repos[@]}" -eq 0 ]; then
   exit 0
 fi
 
+if [ ! -t 0 ]; then
+  echo "set-secrets.sh asks for the token, so run it in an interactive terminal." >&2
+  exit 1
+fi
 read -rsp "PAPERS_HUB_TOKEN: " token; echo
+if [ -z "$token" ]; then
+  echo "No token entered; nothing set." >&2
+  exit 1
+fi
 
 failed=0
 for repo in "${repos[@]}"; do
