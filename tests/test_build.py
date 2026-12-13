@@ -270,11 +270,11 @@ class TestBuild(unittest.TestCase):
         self.assertEqual(set(o["papers"]), {"paper-a", "paper-b", "paper-c", "paper-u"})
         self.assertEqual(o["papers"]["paper-a"], {
             "status": "updated", "published": "target", "previously_published": True,
-            "current_tag": "v1.0.0", "target_tag": "v1.1.0", "error": None})
+            "current_tag": "v1.0.0", "target_tag": "v1.1.0", "error": None, "skipped": []})
         self.assertEqual(o["papers"]["paper-b"]["status"], "unchanged")
         self.assertEqual(o["papers"]["paper-u"], {
             "status": "unreleased", "published": "none", "previously_published": False,
-            "current_tag": None, "target_tag": None, "error": None})
+            "current_tag": None, "target_tag": None, "error": None, "skipped": []})
         c = o["papers"]["paper-c"]
         self.assertEqual((c["status"], c["published"], c["current_tag"], c["target_tag"]),
                          ("held", "current", "v1.1.0", "v1.2.0"))
@@ -471,6 +471,104 @@ class TestDropped(unittest.TestCase):
         self.assertEqual(yaml.safe_load((self.hub / "_data/papers.yml").read_text()), [])
         self.assertTrue((self.hub / "_site/index.html").is_file())
         self.assertEqual(gh_output(self.gh_out), {"deploy_ok": "false", "fatal": "false"})
+
+
+@unittest.skipUnless(HAVE_QUARTO, "quarto not installed")
+class TestSkippedVersions(unittest.TestCase):
+    """Papers that keep versions, where a newly added archived version fails."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = t = Path(tempfile.mkdtemp(prefix="test-skipped-"))
+        a = cls.shas = helpers.make_paper_repo(t / "repos/paper-a", [
+            ("v1.0.0", helpers.PAPERS / "paper-a/v1.0.0", None),
+            ("v1.1.0", helpers.PAPERS / "paper-a/v1.1.0", helpers.make_stale),  # broken
+            ("v1.2.0", helpers.PAPERS / "paper-a/v1.1.0", None),               # the fix
+            ("v1.3.0", helpers.PAPERS / "paper-a/v1.1.0", helpers.make_stale)])
+        hub = cls.hub = helpers.make_hub(t / "hub")
+        ua = (t / "repos/paper-a").as_uri()
+
+        def pins(slug, latest, *archived):
+            return ([helpers.pin(slug, "latest", latest, a[latest], ua)] +
+                    [helpers.pin(slug, "archived", v, a[v], ua) for v in archived])
+        helpers.write_pins(hub / "pins.json", {
+            # v1.1.0 failed when it was new; v1.2.0 fixes it: v1.1.0 is skipped
+            "skip": helpers.paper_pins("skip", ua, pins("skip", "v1.0.0"),
+                                       pins("skip", "v1.2.0", "v1.0.0", "v1.1.0"),
+                                       versions="all"),
+            # the latest fails too: held at the current pins, as before
+            "held": helpers.paper_pins("held", ua, pins("held", "v1.0.0"),
+                                       pins("held", "v1.3.0", "v1.0.0", "v1.1.0"),
+                                       versions="all"),
+            # a new paper: v1.0.0 passes on its own (its outputs are kept for
+            # the final render), v1.1.0 is skipped
+            "new": helpers.paper_pins("new", ua, [], pins("new", "v1.2.0", "v1.0.0", "v1.1.0"),
+                                      versions="all"),
+            # a failing version that was already published isn't skipped
+            "pub": helpers.paper_pins("pub", ua, pins("pub", "v1.0.0", "v1.1.0"),
+                                      pins("pub", "v1.2.0", "v1.0.0", "v1.1.0"),
+                                      versions="all"),
+        })
+        cls.result = run_build(hub)
+        cls.outcome = json.loads((hub / "outcome.json").read_text())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.assertEqual(self.result.returncode, 0, self.result.stderr[-5000:])
+
+    def test_skipped(self):
+        p = self.outcome["papers"]["skip"]
+        self.assertEqual((p["status"], p["published"], p["target_tag"], p["error"]),
+                         ("updated", "target", "v1.2.0", None))
+        self.assertEqual(p["skipped"], [{
+            "tag": "v1.1.0", "commit": self.shas["v1.1.0"],
+            "error": "frozen results missing or out of date for skip/v/v1.1.0/index.qmd"}])
+        site = self.hub / "_site/skip"
+        for page in ("index.html", "index.pdf", "v/v1.2.0/index.html", "v/v1.0.0/index.html",
+                     "v/v1.0.0/index.pdf"):
+            self.assertTrue((site / page).is_file(), page)
+        self.assertFalse((site / "v/v1.1.0").exists())
+        self.assertFalse((self.hub / "skip/v/v1.1.0").exists())
+        for page in site.rglob("*.html"):
+            self.assertNotIn("v1.1.0/", page.read_text(), page)
+        for folder in ("skip", "skip/v/v1.2.0", "skip/v/v1.0.0"):
+            meta = yaml.safe_load((self.hub / folder / "_metadata.yml").read_text())
+            self.assertEqual([v["version"] for v in meta["hub"]["versions"]],
+                             ["v1.2.0", "v1.0.0"], folder)
+        outs = {(o["slug"], o["tag"]) for o in self.outcome["outputs"]}
+        self.assertIn(("skip", "v1.2.0"), outs)
+        self.assertIn(("skip", "v1.0.0"), outs)
+        self.assertNotIn(("skip", "v1.1.0"), outs)
+        self.assertFalse((self.hub / "_outputs/skip/v1.1.0").exists())
+
+    def test_new_paper_with_skipped_version(self):
+        p = self.outcome["papers"]["new"]
+        self.assertEqual((p["status"], p["previously_published"]), ("updated", False))
+        self.assertEqual([s["tag"] for s in p["skipped"]], ["v1.1.0"])
+        self.assertTrue((self.hub / "_site/new/v/v1.0.0/index.pdf").is_file())
+        self.assertFalse((self.hub / "_site/new/v/v1.1.0").exists())
+        self.assertIn("new v1.0.0: other formats built earlier in this run", self.result.stderr)
+        outs = {(o["slug"], o["tag"]) for o in self.outcome["outputs"]}
+        self.assertEqual({t for s, t in outs if s == "new"}, {"v1.2.0", "v1.0.0"})
+        self.assertTrue((self.hub / "_outputs/new/v1.0.0/index.pdf").is_file())
+
+    def test_latest_failing_holds_paper(self):
+        p = self.outcome["papers"]["held"]
+        self.assertEqual((p["status"], p["published"], p["skipped"]), ("held", "current", []))
+        self.assertIn("frozen results missing or out of date", p["error"])
+        meta = yaml.safe_load((self.hub / "held/_metadata.yml").read_text())
+        self.assertEqual(meta["version"], "v1.0.0")
+        self.assertEqual(sorted(d.name for d in (self.hub / "_site/held/v").iterdir()),
+                         ["v1.0.0"])  # the current latest's permanent copy only
+
+    def test_published_version_failing_isnt_skipped(self):
+        p = self.outcome["papers"]["pub"]
+        # the current pins fail too (they include the stale v1.1.0): dropped
+        self.assertEqual((p["status"], p["skipped"]), ("dropped", []))
+        self.assertFalse((self.hub / "_site/pub").exists())
 
 
 @unittest.skipUnless(HAVE_QUARTO, "quarto not installed")

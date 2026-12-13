@@ -10,7 +10,9 @@
 3. For each paper in pins.json, one at a time: fetch its sources at the target
    pins, stage, render the HTML with --use-freezer, fill in the other formats
    (hub release, paper release, or build them), check the links. On failure,
-   do the same at the current pins (held), or drop the paper.
+   if newly added archived versions fail on their own, publish the target
+   without them (they are listed as `skipped`); otherwise do the same at the
+   current pins (held), or drop the paper.
 4. Write _data/papers.yml and _data/links.yml, render index.qmd and
    about.qmd, and write outcome.json and _outputs/.
 
@@ -427,6 +429,7 @@ class Builder:
         self.site = root / "_site"
         self._hub_repo = None
         self._inspect = None
+        self._built: dict[tuple[str, str, str], dict] = {}  # outputs built in this run
 
     # -- helpers --------------------------------------------------------------
 
@@ -508,6 +511,14 @@ class Builder:
         names = {asset_name(p): p for p in expected}
         if not names:
             return None
+        cached = self._built.get((slug, tag, commit))
+        if cached and cached["rec"]["files"] == names:
+            # built earlier in this run (a version tried on its own first)
+            for asset, path in names.items():
+                (dest / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cached["dir"] / asset, dest / path)
+            log(f"{slug} {tag}: other formats built earlier in this run")
+            return {**cached["rec"], "folder": folder}
 
         if not self.no_remote:
             repo = self.hub_repo()
@@ -567,22 +578,38 @@ class Builder:
                     raise PaperError(f"quarto render {doc} --to {fmt} didn't write "
                                      f"{folder}/{path}")
                 sources[asset_name(path)] = "built"
-        return {"slug": slug, "tag": tag, "commit": commit, "folder": folder,
-                "files": names,
-                "source": "paper-release" if all(v == "paper-release"
-                                                 for v in sources.values()) else "built"}
+        rec = {"slug": slug, "tag": tag, "commit": commit, "folder": folder,
+               "files": names,
+               "source": "paper-release" if all(v == "paper-release"
+                                                for v in sources.values()) else "built"}
+        keep = self.q.block.tmp / "built" / slug / tag
+        shutil.rmtree(keep, ignore_errors=True)
+        keep.mkdir(parents=True)
+        for asset, path in names.items():
+            shutil.copy2(dest / path, keep / asset)
+        self._built[(slug, tag, commit)] = {"rec": dict(rec), "dir": keep}
+        return rec
 
     # -- one paper ------------------------------------------------------------
 
-    def attempt(self, slug: str, which: str) -> dict:
+    def stage(self, slug: str, which: str, pins: list[dict] | None = None) -> dict:
+        """Fetch and stage a paper at its `which` pins, or at `pins` instead."""
         paper = self.pins_doc["papers"][slug]
-        pins = paper.get(which) or []
+        doc = self.pins_doc
+        if pins is None:
+            pins = paper.get(which) or []
+        else:
+            doc = {**doc, "papers": {**doc["papers"], slug: {**paper, which: pins}}}
         for p in pins:
             ensure_checkout(self.root, p)
         try:
-            info = stagemod.stage(slug, self.pins_doc, which, self.root, log=log)
+            return stagemod.stage(slug, doc, which, self.root, log=log)
         except stagemod.StageError as e:
             raise PaperError(str(e)) from None
+
+    def attempt(self, slug: str, which: str, pins: list[dict] | None = None) -> dict:
+        paper = self.pins_doc["papers"][slug]
+        info = self.stage(slug, which, pins)
         folders = info["folders"]
         latest_brand = folders[0]["brand"]
         try:
@@ -632,18 +659,55 @@ class Builder:
                 "source": rec["source"], "dir": out.relative_to(self.root).as_posix(),
                 "files": rec["files"]}
 
+    def failing_new_versions(self, slug: str, current: list[dict],
+                             target: list[dict]) -> list[tuple[dict, str]]:
+        """Target archived versions not yet published (tag and commit not in
+        `current`, in any role) that fail on their own: [(pin, error)].
+
+        Each is staged with the target latest only, and its folder rendered,
+        filled in and link-checked by itself."""
+        published = {(p["tag"], p["commit"]) for p in current}
+        new = [p for p in target if p.get("role") == "archived"
+               and (p["tag"], p["commit"]) not in published]
+        latest = next((p for p in target if p.get("role") == "latest"), None)
+        if not new or latest is None:
+            return []
+        paper = self.pins_doc["papers"][slug]
+        failing = []
+        for pin in new:
+            folder = f"{slug}/v/{pin['tag']}"
+            log(f"== {slug}: trying {pin['tag']} on its own")
+            try:
+                info = self.stage(slug, "target", [latest, pin])
+                spec = next(f for f in info["folders"] if f["folder"] == folder)
+                self.set_brand(spec["brand"])
+                self.render(folder, "--to", "html")
+                expected = self.expected_files(slug, folder, self.documents())
+                self.fill_version(slug, paper, spec, expected)
+                broken = check_links(self.site, folder)
+                if broken:
+                    raise PaperError("broken links:\n" + "\n".join(broken[:50]))
+            except PaperError as e:
+                log(f"{slug}: {pin['tag']} fails: {e}")
+                failing.append((pin, str(e)))
+            finally:
+                self.set_brand(None)
+                self.remove_paper(slug)
+        return failing
+
     def build_paper(self, slug: str) -> tuple[dict, list[dict]]:
         paper = self.pins_doc["papers"][slug]
         current = paper.get("current") or []
         target = paper.get("target") or []
         tag = lambda pins: next((p["tag"] for p in pins if p.get("role") == "latest"), None)  # noqa: E731
         result = {"status": None, "published": "none", "previously_published": bool(current),
-                  "current_tag": tag(current), "target_tag": tag(target), "error": None}
+                  "current_tag": tag(current), "target_tag": tag(target), "error": None,
+                  "skipped": []}
         if paper.get("unreleased") and not current:
             log(f"{slug}: no release yet, skipped")
             return ({"status": "unreleased", "published": "none",
                      "previously_published": False, "current_tag": None,
-                     "target_tag": None, "error": None}, [])
+                     "target_tag": None, "error": None, "skipped": []}, [])
 
         def same(a, b):
             return sorted((p["path"], p["commit"]) for p in a) == \
@@ -659,6 +723,25 @@ class Builder:
             err = str(e)
             log(f"{slug}: target pins failed: {err}")
         self.remove_paper(slug)
+
+        # Newly added archived versions that fail on their own are skipped,
+        # if the rest of the target then renders.
+        failing = self.failing_new_versions(slug, current, target)
+        if failing:
+            bad = {(p["path"], p["commit"]) for p, _ in failing}
+            rest = [p for p in target if (p["path"], p["commit"]) not in bad]
+            log(f"== {slug}: target without {', '.join(p['tag'] for p, _ in failing)}")
+            try:
+                done = self.attempt(slug, "target", rest)
+                result.update(status="unchanged" if same(rest, current) else "updated",
+                              published="target",
+                              skipped=[{"tag": p["tag"], "commit": p["commit"],
+                                        "error": truncate(msg)} for p, msg in failing])
+                return result, [self.store_outputs(r, paper) for r in done["new"]]
+            except PaperError as e:
+                log(f"{slug}: target pins failed without those versions too: {e}")
+                self.remove_paper(slug)
+
         if current and not same(target, current):
             log(f"== {slug}: falling back to current {result['current_tag']}")
             try:

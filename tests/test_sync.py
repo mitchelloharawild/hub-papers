@@ -663,6 +663,45 @@ class TestApply(HubRepo):
         self.assertEqual(self.recorded()["a"], [("_src/a/latest", sha(2), "v2"),
                                                 ("_src/a/v/v1", sha(1), "v1")])
 
+    def skipped_outcome(self, *skipped):
+        return json.dumps({"fatal": None, "papers": {"a": {
+            "status": "updated", "skipped": [{"tag": t, "commit": c, "error": "stale"}
+                                             for t, c in skipped]}}})
+
+    def test_skipped_versions_not_recorded(self):
+        # v2 failed when it was new; v3 fixed it and v2 became an archived
+        # version that build.py skipped
+        self.gh.release("o/a", "v3", sha(3), day=3)
+        pins = self.resolve()
+        self.assertEqual([p["tag"] for p in pins["papers"]["a"]["target"]], ["v3", "v1", "v2"])
+        self.gh.calls.clear()
+        rc, out = self.apply(pins=pins, outcome=self.skipped_outcome(("v2", sha(2))))
+        self.assertEqual((rc, out["committed"]), (0, "true"))
+        self.assertEqual(self.recorded()["a"], [("_src/a/latest", sha(3), "v3"),
+                                                ("_src/a/v/v1", sha(1), "v1")])
+        self.assertIn("v2 was skipped", self.stderr.getvalue())
+        paths = [c[1] for c in self.gh.calls if c[0] == "api"]
+        self.assertTrue(any("releases/tags/v3" in p for p in paths))   # still checked
+        self.assertFalse(any("releases/tags/v2" in p for p in paths))  # not recorded
+        # the next resolve targets v2 again, so it is retried every run
+        again = self.resolve()
+        self.assertTrue(again["changed"])
+        self.assertEqual([p["tag"] for p in again["papers"]["a"]["target"]], ["v3", "v1", "v2"])
+
+    def test_skipped_matches_path_and_commit(self):
+        self.gh.release("o/a", "v3", sha(3), day=3)
+        pins = self.resolve()
+        # a wrong commit, or the latest's tag, removes nothing
+        self.apply(pins=pins, outcome=self.skipped_outcome(("v2", sha(9)), ("v3", sha(3))))
+        self.assertEqual([t for _, _, t in self.recorded()["a"]], ["v3", "v1", "v2"])
+
+    def test_others_still_checked_with_skipped(self):
+        self.gh.release("o/a", "v3", sha(3), day=3)
+        pins = self.resolve()
+        pins["papers"]["a"]["target"][0]["commit"] = sha(666)  # forged latest
+        self.apply(pins=pins, outcome=self.skipped_outcome(("v2", sha(2))))
+        self.assertEqual(self.recorded()["a"], [("_src/a/latest", sha(1), "v1")])
+
     def test_api_failure_is_an_error(self):
         Path("pins.json").write_text(json.dumps(self.pins))
         Path("outcome.json").write_text(json.dumps({"papers": {"a": {"status": "updated"}}}))

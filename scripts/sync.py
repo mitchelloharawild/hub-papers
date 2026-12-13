@@ -643,6 +643,22 @@ def load_outcome(path: str) -> dict | None:
         return None
 
 
+def without_skipped(slug: str, target, skipped):
+    """`target` minus the archived versions build.py skipped (by path and
+    commit). They aren't recorded, so the next resolve targets them again."""
+    if not isinstance(target, list) or not isinstance(skipped, list) or not skipped:
+        return target
+    drop = {(pin_path(slug, "archived", s["tag"]), s["commit"]) for s in skipped
+            if isinstance(s, dict) and isinstance(s.get("tag"), str)
+            and isinstance(s.get("commit"), str)}
+    kept = [p for p in target
+            if not (isinstance(p, dict) and (p.get("path"), p.get("commit")) in drop)]
+    for p in target:
+        if p not in kept:
+            log(f"{slug}: {p.get('tag')} was skipped by the build; not recorded")
+    return kept
+
+
 def check_target(slug: str, entry: dict, target, current: list[dict]) -> list[dict] | None:
     """Validated copy of a paper's target pins, or None if any check fails."""
     def fail(msg):
@@ -793,9 +809,10 @@ def _apply(args) -> int:
         if slug not in render:
             final[slug] = [] if usable else current  # removed from papers.yml
             continue
-        status = (statuses.get(slug) or {}).get("status") if usable else None
-        if status == "updated":
-            target = (pins_papers.get(slug) or {}).get("target")
+        result = (statuses.get(slug) or {}) if usable else {}
+        if result.get("status") == "updated":
+            target = without_skipped(slug, (pins_papers.get(slug) or {}).get("target"),
+                                     result.get("skipped"))
             checked = check_target(slug, render[slug], target, current)
             final[slug] = checked if checked is not None else current
         else:

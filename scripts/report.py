@@ -8,13 +8,15 @@ Reads `outcome.json` (from build.py) and `pins.json` (from sync.py resolve);
 see _dev/interfaces.md ("outcome.json", "Issues") and _dev/updates.md
 ("Reporting: issues").
 
-- Each `held` or `dropped` paper has one issue per target tag, found by the
-  marker `<!-- hub-held: <slug> <target_tag> -->` at the end of its body.
-  Open: its body is updated. Closed: left alone. None: one is opened, with
-  the label `held` (created if missing).
-- Open issues with a marker whose paper is now published at that tag or
-  another, whose target changed, or that was removed from papers.yml are
-  closed with a comment giving the reason and the run.
+- Each `held` or `dropped` paper has one issue per target tag, and each
+  archived version the build skipped (`skipped` of an `updated` or
+  `unchanged` paper) one issue per version, found by the marker
+  `<!-- hub-held: <slug> <tag> -->` at the end of its body. Open: its body is
+  updated. Closed: left alone. None: one is opened, with the label `held`
+  (created if missing).
+- Open issues with a marker are closed with a comment giving the reason and
+  the run when that tag is now published (in any role), is no longer one of
+  the paper's target releases, or the paper was removed from papers.yml.
 - `unreleased` papers get no issue, only a line in the summary.
 - The toolchain and every paper's outcome go to $GITHUB_STEP_SUMMARY (or to
   stdout when it isn't set).
@@ -106,6 +108,15 @@ def latest_pin(pins, slug, which="target"):
     return None
 
 
+def target_pin(pins, slug, tag):
+    """The target pin of slug with this tag, or None."""
+    paper = ((pins or {}).get("papers", {}).get(slug) or {})
+    for pin in paper.get("target") or []:
+        if pin.get("tag") == tag:
+            return pin
+    return None
+
+
 def toolchain_line(outcome):
     tc = outcome.get("toolchain") or {}
     parts = [f"{name} {tc[key]}" for key, name in
@@ -148,14 +159,43 @@ def truncate(text, limit=MAX_ERROR):
 # Issue text
 
 
-def issue_title(slug, paper):
+def issue_title(slug, paper, skip=None):
+    if skip is not None:
+        return f"{slug} {skip['tag']} (archived) isn't published"
     tag = paper["target_tag"]
     if paper["status"] == "held":
         return f"{slug} {tag} is held back"
     return f"{slug} {tag} isn't published"
 
 
-def issue_body(slug, paper, pins, outcome):
+def skipped_body(slug, paper, skip, pins, outcome):
+    tag = skip["tag"]
+    pin = target_pin(pins, slug, tag) or {}
+    repo = ((pins or {}).get("papers", {}).get(slug) or {}).get("repo")
+    version = f"[{tag}]({pin['release_url']})" if pin.get("release_url") else tag
+    if skip.get("commit"):
+        version += f" (commit `{skip['commit'][:7]}`)"
+    latest = paper.get("target_tag")
+    lines = [f"**{slug}** keeps older releases online (`versions`), but {tag} didn't "
+             f"render, so it was left out. The latest release {latest} and the other "
+             f"versions are published without it, and each run tries {tag} again.", ""]
+    if repo:
+        lines.append(f"- Repository: {repo}")
+    lines.append(f"- Published: {latest} (latest)")
+    lines.append(f"- Skipped version: {version}")
+    lines += ["", "Error:", "", fence(truncate(skip.get("error"))), "",
+              f"{toolchain_line(outcome)}, {run_ref(outcome)}.", "",
+              "This issue is updated by each run while the version is skipped, "
+              "and closed once it is published, or is no longer one of the "
+              "paper's versions (removed from `versions` or papers.yml). "
+              "Closing it by hand stops the updates for this version.", "",
+              marker(slug, tag)]
+    return "\n".join(lines)
+
+
+def issue_body(slug, paper, pins, outcome, skip=None):
+    if skip is not None:
+        return skipped_body(slug, paper, skip, pins, outcome)
     tag = paper["target_tag"]
     current = paper.get("current_tag")
     pin = latest_pin(pins, slug, "target") or {}
@@ -257,24 +297,25 @@ class Reporter:
                     raise
         self._label_checked = True
 
-    def create(self, slug, paper):
-        title = issue_title(slug, paper)
+    def create(self, slug, paper, skip=None):
+        title = issue_title(slug, paper, skip)
         self.note("create", f"open issue '{title}'")
         if self.dry_run:
             return
         self.ensure_label()
+        body = issue_body(slug, paper, self.pins, self.outcome, skip)
         created = api("POST", f"repos/{self.repo}/issues",
-                      {"title": title, "body": issue_body(slug, paper, self.pins, self.outcome),
-                       "labels": [LABEL]})
+                      {"title": title, "body": body, "labels": [LABEL]})
         if created and created.get("number"):
             self.actions[-1] = ("create", f"opened #{created['number']} '{title}'")
 
-    def update(self, number, slug, paper):
-        self.note("update", f"update #{number} ({slug} {paper['target_tag']})")
+    def update(self, number, slug, paper, skip=None):
+        tag = skip["tag"] if skip is not None else paper["target_tag"]
+        self.note("update", f"update #{number} ({slug} {tag})")
         if self.dry_run:
             return
         api("PATCH", f"repos/{self.repo}/issues/{number}",
-            {"body": issue_body(slug, paper, self.pins, self.outcome)})
+            {"body": issue_body(slug, paper, self.pins, self.outcome, skip)})
 
     def close(self, number, slug, tag, reason, completed):
         self.note("close", f"close #{number} ({slug} {tag}): {reason}")
@@ -288,8 +329,30 @@ class Reporter:
 
     # -- logic
 
+    def tags(self, slug, paper):
+        """(published, targets) for a paper in this run: the tags now on the
+        site, and the paper's target tags (None if pins.json is unreadable)."""
+        status = paper.get("status")
+        skipped = {s.get("tag") for s in paper.get("skipped") or [] if isinstance(s, dict)}
+        entry = (self.pins.get("papers") or {}).get(slug) if self.pins is not None else None
+        if entry is None:
+            targets = None
+            published = {"updated": {paper.get("target_tag")},
+                         "unchanged": {paper.get("target_tag")},
+                         "held": {paper.get("current_tag")}}.get(status, set())
+        else:
+            targets = {p.get("tag") for p in entry.get("target") or []}
+            current = {p.get("tag") for p in entry.get("current") or []}
+            published = {"updated": targets - skipped, "unchanged": targets - skipped,
+                         "held": current}.get(status, set())
+        return published - {None}, targets
+
     def close_reason(self, slug, tag):
-        """(reason, completed) to close an open issue for slug/tag, or None."""
+        """(reason, completed) to close an open issue for slug/tag, or None.
+
+        An issue is resolved when its tag is published (as the latest or an
+        archived version), is no longer one of the paper's target releases,
+        or the paper was removed."""
         papers = self.outcome.get("papers") or {}
         if self.pins is not None:
             pin_papers = self.pins.get("papers") or {}
@@ -299,17 +362,19 @@ class Reporter:
         if paper is None:
             return None
         status, target = paper.get("status"), paper.get("target_tag")
-        if status in ("updated", "unchanged"):
-            if target == tag:
-                return f"{slug} is now published at {tag}", True
-            return (f"{slug}'s target is now {target or 'its published release'}, "
-                    f"which is published"), False
-        if status in ("held", "dropped"):
-            if target and target != tag:
-                return f"{slug}'s target changed to {target}", False
-            return None
+        published, targets = self.tags(slug, paper)
+        if tag in published:
+            return f"{slug} is now published at {tag}", True
         if status == "unreleased":
             return f"{slug} has no release to publish any more", False
+        if targets is None or tag in targets:
+            # no pins.json: whether it is still a target isn't known
+            return None
+        if status in ("held", "dropped"):
+            return f"{slug}'s target changed to {target}", False
+        if status in ("updated", "unchanged"):
+            return (f"{tag} is no longer a target of {slug}, whose target is now "
+                    f"{target or 'its published release'}, which is published"), False
         return None
 
     def sync_issues(self):
@@ -320,7 +385,11 @@ class Reporter:
                 if not paper.get("target_tag"):
                     self.log(f"warning: {slug} is {paper['status']} with no target tag; no issue")
                     continue
-                active[(slug, paper["target_tag"])] = (slug, paper)
+                active[(slug, paper["target_tag"])] = (slug, paper, None)
+            elif paper.get("status") in ("updated", "unchanged"):
+                for skip in paper.get("skipped") or []:
+                    if isinstance(skip, dict) and skip.get("tag"):
+                        active[(slug, skip["tag"])] = (slug, paper, skip)
 
         try:
             issues = self.list_issues()
@@ -331,16 +400,16 @@ class Reporter:
             self.actions.append(("note", "issues couldn't be read: actions assume none exist"))
             issues = []
 
-        for key, (slug, paper) in active.items():
+        for key, (slug, paper, skip) in active.items():
             mine = [i for i in issues if (i["slug"], i["tag"]) == key]
             open_ = [i for i in mine if i["state"] == "open"]
             if open_:
-                self.update(open_[0]["number"], slug, paper)
+                self.update(open_[0]["number"], slug, paper, skip)
             elif mine:
                 self.log(f"#{mine[0]['number']} ({slug} {key[1]}) was closed by hand; left alone")
                 self.actions.append(("leave", f"left #{mine[0]['number']} closed ({slug} {key[1]})"))
             else:
-                self.create(slug, paper)
+                self.create(slug, paper, skip)
 
         for issue in issues:
             key = (issue["slug"], issue["tag"])
@@ -421,6 +490,11 @@ def summary(outcome, pins, reporter, dry_run):
             out += [f"<details><summary>{slug} {p.get('target_tag') or ''}: "
                     f"{p.get('status')}</summary>", "",
                     fence(truncate(p.get("error"), 2000)), "", "</details>", ""]
+        for skip in p.get("skipped") or []:
+            if isinstance(skip, dict):
+                out += [f"<details><summary>{slug} {skip.get('tag')}: skipped (archived "
+                        f"version)</summary>", "",
+                        fence(truncate(skip.get("error"), 2000)), "", "</details>", ""]
 
     if pins is None:
         out += ["Warning: no readable `pins.json`; issues of removed papers weren't closed.", ""]

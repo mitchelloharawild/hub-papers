@@ -288,6 +288,88 @@ class ReportTest(unittest.TestCase):
         self.run_report(fake, outcome({"p": result("updated", "v1.1.0", "v1.2.0")}), pins)
         self.assertEqual(fake.writes, [])
 
+    # ------------------------------------------------------------------ skipped versions
+
+    def versions_pins(self, current, target, slug="p"):
+        """pins.json for a paper keeping versions: tag lists, latest first."""
+        paper = paper_pins(slug)
+        paper["current"] = [pin(slug, t, "latest" if i == 0 else "archived")
+                            for i, t in enumerate(current)]
+        paper["target"] = [pin(slug, t, "latest" if i == 0 else "archived")
+                           for i, t in enumerate(target)]
+        return {"papers": {slug: paper}, "removed": []}
+
+    def skipped_result(self, status="updated", current="v1.0.0", target="v1.2.0",
+                       skipped=("v1.1.0",)):
+        r = result(status, current, target)
+        r["skipped"] = [{"tag": t, "commit": SHA, "error": f"{t} is stale"} for t in skipped]
+        return r
+
+    def test_skipped_version_gets_issue(self):
+        fake = FakeGitHub([{"body": "<!-- hub-held: p v1.2.0 -->"}])  # held last run
+        pins = self.versions_pins(["v1.0.0"], ["v1.2.0", "v1.0.0", "v1.1.0"])
+        code = self.run_report(fake, outcome({"p": self.skipped_result()}), pins)
+        self.assertEqual(code, 0)
+        # the latest is published now: its issue closes, and the skipped
+        # version gets its own
+        self.assertEqual(fake.issues[1]["state"], "closed")
+        self.assertEqual(fake.issues[1]["state_reason"], "completed")
+        issue = fake.issues[2]
+        self.assertEqual(issue["title"], "p v1.1.0 (archived) isn't published")
+        self.assertEqual(issue["state"], "open")
+        self.assertTrue(issue["body"].rstrip().endswith("<!-- hub-held: p v1.1.0 -->"))
+        self.assertIn("v1.1.0 is stale", issue["body"])
+        self.assertIn("v1.2.0", issue["body"])
+        self.assertEqual(len(fake.issues), 2)
+        self.assertIn("p v1.1.0: skipped", self.summary_text())
+        # a second run updates it
+        self.run_report(fake, outcome({"p": self.skipped_result()}), pins)
+        self.assertEqual(len(fake.issues), 2)
+        self.assertEqual(fake.issues[2]["state"], "open")
+        self.assertEqual(fake.calls[-1][:2], ("PATCH", f"repos/{REPO}/issues/2"))
+
+    def test_skipped_on_unchanged_paper(self):
+        # every new version skipped: the paper stays at its pins, "unchanged"
+        fake = FakeGitHub()
+        pins = self.versions_pins(["v1.2.0", "v1.0.0"], ["v1.2.0", "v1.0.0", "v1.1.0"])
+        self.run_report(fake, outcome({"p": self.skipped_result("unchanged", "v1.2.0")}), pins)
+        self.assertEqual(fake.issues[1]["title"], "p v1.1.0 (archived) isn't published")
+
+    def test_skipped_issue_closes_when_published(self):
+        fake = FakeGitHub([{"body": "<!-- hub-held: p v1.1.0 -->"}])
+        pins = self.versions_pins(["v1.2.0", "v1.0.0"], ["v1.2.0", "v1.0.0", "v1.1.0"])
+        self.run_report(fake, outcome({"p": self.skipped_result("updated", "v1.2.0",
+                                                                skipped=())}), pins)
+        self.assertEqual(fake.issues[1]["state"], "closed")
+        self.assertEqual(fake.issues[1]["state_reason"], "completed")
+        self.assertIn("published at v1.1.0", fake.comments[0][1])
+
+    def test_skipped_issue_closes_when_no_longer_a_version(self):
+        fake = FakeGitHub([{"body": "<!-- hub-held: p v1.1.0 -->"}])
+        pins = self.versions_pins(["v1.2.0", "v1.0.0"], ["v1.2.0", "v1.0.0"])
+        self.run_report(fake, outcome({"p": self.skipped_result("unchanged", "v1.2.0",
+                                                                skipped=())}), pins)
+        self.assertEqual(fake.issues[1]["state"], "closed")
+        self.assertEqual(fake.issues[1]["state_reason"], "not_planned")
+        self.assertIn("v1.1.0 is no longer a target of p", fake.comments[0][1])
+
+    def test_skipped_issue_stays_open_while_paper_is_held(self):
+        # a newer latest fails: v1.1.0 is still a target and still unpublished
+        fake = FakeGitHub([{"body": "<!-- hub-held: p v1.1.0 -->"}])
+        pins = self.versions_pins(["v1.2.0", "v1.0.0"], ["v1.3.0", "v1.0.0", "v1.1.0", "v1.2.0"])
+        out = outcome({"p": result("held", "v1.2.0", "v1.3.0", "latest is stale")})
+        self.run_report(fake, out, pins)
+        self.assertEqual(fake.issues[1]["state"], "open")
+        self.assertEqual(fake.comments, [])
+        self.assertEqual(fake.issues[2]["title"], "p v1.3.0 is held back")
+
+    def test_skipped_issue_not_closed_without_pins(self):
+        fake = FakeGitHub([{"body": "<!-- hub-held: p v1.1.0 -->"}])
+        self.run_report(fake, outcome({"p": self.skipped_result("updated", "v1.2.0",
+                                                                skipped=())}),
+                        None, write_pins=False)
+        self.assertEqual(fake.writes, [])
+
     # ------------------------------------------------------------------ unreleased
 
     def test_unreleased_gets_no_issue(self):
