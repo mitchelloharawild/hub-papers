@@ -767,11 +767,34 @@ def staged_papers(root: Path, order: list[str]) -> list[dict]:
             meta = stagemod.read_yaml_file(d / "_metadata.yml") or {}
             hub = meta.get("hub") or {}
             if hub.get("main"):
+                doc = d / hub["main"]
+                fm = stagemod.front_matter(doc) if doc.is_file() else {}
                 found[d.name] = {"slug": d.name, "main": hub["main"],
                                  "version": meta.get("version"),
-                                 "released": meta.get("released")}
+                                 "released": meta.get("released"),
+                                 **listing_fields(stagemod.merge(meta, fm))}
     ranked = [s for s in order if s in found] + sorted(s for s in found if s not in order)
     return [found[s] for s in ranked]
+
+
+def listing_fields(meta: dict) -> dict:
+    """Listing fields from a paper's standard scholarly metadata.
+
+    The listing shows Quarto's `description` and `categories`; papers usually
+    give `abstract` and `keywords` instead. They're mapped here, onto the
+    listing item, so the paper's own metadata (and so its pages) stays as the
+    author wrote it.
+    """
+    out = {}
+    desc = meta.get("description") or meta.get("abstract")
+    if isinstance(desc, str) and desc.strip():
+        out["description"] = desc.strip()
+    cats = meta.get("categories") or meta.get("keywords")
+    if isinstance(cats, str):
+        cats = [k.strip() for k in cats.split(",") if k.strip()]
+    if isinstance(cats, list) and cats:
+        out["categories"] = cats
+    return out
 
 
 def iso(value) -> str | None:
@@ -810,6 +833,9 @@ def write_listing(root: Path, papers: list[dict]) -> None:
             item["version"] = p["version"]
         if p.get("released"):
             item["released"] = iso(p["released"])
+        for k in ("description", "categories"):
+            if p.get(k):
+                item[k] = p[k]
         items.append(item)
     (data / "papers.yml").write_text(stagemod.dump_yaml(items) if items else "[]\n",
                                      encoding="utf-8")

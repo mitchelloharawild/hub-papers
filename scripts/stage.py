@@ -577,15 +577,8 @@ def stage(slug: str, pins_doc: dict, which: str = "target", root: Path | None = 
         if main is None:
             main = main_document(slug, info["dest"], entry, info["project"], info["cfg"])
         meta = info["meta"]
-        # description / categories from the main document, if it has none
-        doc = info["dest"] / main
-        fm = front_matter(doc) if doc.is_file() else {}
-        combined = merge(meta, fm)
-        if not combined.get("description") and isinstance(combined.get("abstract"), str):
-            meta["description"] = combined["abstract"].strip()
-        if not combined.get("categories") and combined.get("keywords"):
-            kw = combined["keywords"]
-            meta["categories"] = [k.strip() for k in kw.split(",")] if isinstance(kw, str) else kw
+        # The paper's own fields (title, abstract, keywords, ...) are left as
+        # they are: build.py maps them onto the listing item instead.
         brand = paper_brand(info["src"], info["cfg"], spec["folder"])
         meta["hub"] = {
             "slug": slug,

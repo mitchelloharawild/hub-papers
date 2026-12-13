@@ -92,9 +92,10 @@ class TestPaperA(StageTestCase):
         self.assertEqual(m["released"], "2026-02-01T00:00:00Z")
         self.assertEqual(m["repo"], "owner/paper-a")
         self.assertTrue(m["release-url"].endswith("/releases/tag/v1.1.0"))
-        # description and categories from abstract and keywords
-        self.assertEqual(m["description"], "A small knitr paper used to test the papers hub.")
-        self.assertEqual(m["categories"], ["testing", "knitr"])
+        # the paper's own metadata is left alone: no description from the
+        # abstract, no categories from keywords (build.py maps them for the listing)
+        self.assertNotIn("description", m)
+        self.assertNotIn("categories", m)
         self.assertNotIn("search", m)
 
     def test_hub_fields(self):
@@ -217,7 +218,6 @@ class TestPaperB(StageTestCase):
         self.assertNotIn("brand", m)
         self.assertEqual(m["filters"], ["token"])
         self.assertEqual(m["format"], {"html": {"embed-resources": False}})
-        # the paper's own description wins: none is added
         self.assertNotIn("description", m)
         self.assertEqual(yaml.safe_load(stage.brand_profile("paper-b/_brand.yml")),
                          {"brand": "paper-b/_brand.yml"})

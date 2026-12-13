@@ -369,13 +369,19 @@ class TestBuild(unittest.TestCase):
     def test_listing(self):
         hub = self.hub
         items = yaml.safe_load((hub / "_data/papers.yml").read_text())
+        # description and categories come from abstract and keywords when a
+        # paper gives those instead
+        a = {"description": "A small knitr paper used to test the papers hub.",
+             "categories": ["testing", "knitr"]}
         self.assertEqual(items, [
             {"path": "../paper-a/index.qmd", "version": "v1.1.0",
-             "released": "2026-02-01T00:00:00Z"},
+             "released": "2026-02-01T00:00:00Z", **a},
             {"path": "../paper-c/index.qmd", "version": "v1.1.0",
-             "released": "2026-02-01T00:00:00Z"},
+             "released": "2026-02-01T00:00:00Z", **a},
             {"path": "../paper-b/paper.qmd", "version": "v1.0.0",
-             "released": "2026-03-01T00:00:00Z"},
+             "released": "2026-03-01T00:00:00Z",
+             "description": "A paper with no code, a brand, and its own PDF link.",
+             "categories": ["brand"]},
         ])
         links = yaml.safe_load((hub / "_data/links.yml").read_text())
         self.assertEqual(links, [{"title": "A thesis", "date": "2021-06-01",
