@@ -2,4 +2,4 @@
 	path = _src/quarto-opr/latest
 	url = https://github.com/mitchelloharawild/paper-quarto-opr.git
 	shallow = true
-	tag = v0.1
+	tag = v0.2
