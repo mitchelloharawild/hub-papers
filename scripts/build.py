@@ -44,8 +44,12 @@ import stage as stagemod  # noqa: E402
 MARKER = stagemod.MARKER
 BRAND_PROFILE = stagemod.BRAND_PROFILE
 ENGINE_SHIMS = ["R", "Rscript", "python", "python3", "julia"]
-ENGINE_ENV_DROP = ["QUARTO_PYTHON", "QUARTO_JULIA", "RETICULATE_PYTHON",
-                   "GH_TOKEN", "GITHUB_TOKEN", "QUARTO_PROFILE"]
+# Quarto's children get only these variables: never GITHUB_* (a filter could
+# otherwise write to GITHUB_ENV/GITHUB_PATH and change later steps of the
+# job), ACTIONS_*, RUNNER_*, tokens, QUARTO_PROFILE, BASH_ENV or NODE_OPTIONS.
+ENGINE_ENV_KEEP = {"PATH", "HOME", "LANG", "TZ", "TMPDIR", "TERM", "USER", "DENO_DIR", "CI",
+                   "TINYTEX_DIR"}
+ENGINE_ENV_KEEP_PREFIX = ("LC_", "XDG_")
 ENGINE_SIGNS = [
     "Unable to locate an installed version of R",
     "Unable to locate an installed version of Python",
@@ -110,7 +114,8 @@ class EngineBlock:
             p = self.dir / name
             p.write_text("#!/bin/sh\necho 'blocked by the papers hub' >&2\nexit 1\n")
             p.chmod(0o755)
-        env = {k: v for k, v in os.environ.items() if k not in ENGINE_ENV_DROP}
+        env = {k: v for k, v in os.environ.items()
+               if k in ENGINE_ENV_KEEP or k.startswith(ENGINE_ENV_KEEP_PREFIX)}
         env["PATH"] = f"{self.dir}{os.pathsep}{env.get('PATH', '')}"
         env["QUARTO_R"] = str(self.dir)
         self.env = env

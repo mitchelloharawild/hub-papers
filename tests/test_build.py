@@ -172,15 +172,30 @@ class TestHubConfig(unittest.TestCase):
 class TestEngineBlock(unittest.TestCase):
     def test_environment(self):
         old = dict(os.environ)
-        os.environ.update(QUARTO_PYTHON="/usr/bin/python3", GH_TOKEN="secret",
-                          RETICULATE_PYTHON="x", GITHUB_TOKEN="secret")
+        dropped = dict(QUARTO_PYTHON="/usr/bin/python3", GH_TOKEN="secret",
+                       RETICULATE_PYTHON="x", GITHUB_TOKEN="secret", QUARTO_PROFILE="p",
+                       QUARTO_JULIA="j", GITHUB_ENV="/tmp/env", GITHUB_PATH="/tmp/path",
+                       GITHUB_OUTPUT="/tmp/out", GITHUB_STEP_SUMMARY="/tmp/sum",
+                       ACTIONS_RUNTIME_TOKEN="t", ACTIONS_ID_TOKEN_REQUEST_URL="u",
+                       RUNNER_TEMP="/tmp/r", BASH_ENV="/tmp/b", NODE_OPTIONS="--x",
+                       QUARTO_R="/usr/bin", R_HOME="/r")
+        kept = dict(HOME="/home/x", LANG="C.UTF-8", LC_ALL="C.UTF-8", TZ="UTC",
+                    TMPDIR="/tmp", TERM="xterm", USER="x", DENO_DIR="/d",
+                    XDG_CACHE_HOME="/c", CI="true", TINYTEX_DIR="/t")
+        os.environ.update(dropped)
+        os.environ.update(kept)
         try:
             block = build.EngineBlock()
             try:
                 env = block.env
-                for k in ("QUARTO_PYTHON", "GH_TOKEN", "GITHUB_TOKEN", "RETICULATE_PYTHON",
-                          "QUARTO_JULIA"):
-                    self.assertNotIn(k, env)
+                for k in dropped:
+                    if k != "QUARTO_R":
+                        self.assertNotIn(k, env)
+                for k, v in kept.items():
+                    self.assertEqual(env[k], v)
+                extra = {k for k in set(env) - set(kept) - {"PATH", "QUARTO_R"}
+                         if not k.startswith(("LC_", "XDG_"))}
+                self.assertEqual(extra, set())
                 self.assertEqual(env["QUARTO_R"], str(block.dir))
                 self.assertTrue(env["PATH"].startswith(str(block.dir) + os.pathsep))
                 for name in build.ENGINE_SHIMS:
