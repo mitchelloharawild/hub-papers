@@ -22,3 +22,37 @@
 papers:
   - repo: mitchelloharawild/paper-quarto-opr
     slug: quarto-opr
+
+  # Journal articles without a hub version yet: listed, linking to the DOI.
+  # To give one a hub version, replace its entry with a render entry.
+  - mode: link
+    url: https://doi.org/10.1098/rsif.2026.0440
+    metadata:
+      title: "Winter forecasting of respiratory viruses in Victoria Australia"
+      author: ["Alec S. Henderson", "Robert Moss", "Adeshina I. Adekunle", "Zhihong Ye", "Mitchell O'Hara-Wild", "Oliver Eales", "Katharine L. Senior", "Ruarai J. Tobin", "Saras M. Windecker", "Nick Golding", "Janet Strachan", "Elizabeth J. Robinson", "Rob J. Hyndman", "Peter Dawson", "James M. McCaw", "Emma S. McBryde", "Freya M. Shearer"]
+      date: 2026-12-16
+      journal: Journal of the Royal Society Interface
+
+  - mode: link
+    url: https://doi.org/10.1371/journal.pcbi.1014199
+    metadata:
+      title: "Ensemble forecasts of COVID-19 activity to support Australia's pandemic response: 2020–22"
+      author: ["Robert Moss", "Ruarai J. Tobin", "Mitchell O'Hara-Wild", "Adeshina I. Adekunle", "Dennis Liu", "Tobin South", "Dylan J. Morris", "Gerard E. Ryan", "Tianxiao Hao", "Aarathy Babu", "Katharine L. Senior", "James G. Wood", "Nick Golding", "Joshua V. Ross", "Peter Dawson", "Rob J. Hyndman", "David J. Price", "James M. McCaw", "Freya M. Shearer"]
+      date: 2026-04-22
+      journal: PLOS Computational Biology
+
+  - mode: link
+    url: https://doi.org/10.32614/rj-2025-022
+    metadata:
+      title: "Converting LaTeX Legacy R Journal Articles into R Markdown Articles using texor and rebib"
+      author: ["Abhishek Ulayil", "Dianne Cook", "Heather Turner", "Mitchell O'Hara-Wild", "Christophe Dervieux"]
+      date: 2025-10-21
+      journal: The R Journal
+
+  - mode: link
+    url: https://doi.org/10.1177/00472875211059240
+    metadata:
+      title: "Probabilistic Forecasts Using Expert Judgment: The Road to Recovery From COVID-19"
+      author: ["George Athanasopoulos", "Rob J. Hyndman", "Nikolaos Kourentzes", "Mitchell O'Hara-Wild"]
+      date: 2022-01-27
+      journal: Journal of Travel Research
