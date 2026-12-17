@@ -37,6 +37,15 @@ format:
     # `theme` as a list (e.g. [cosmo, custom.scss] or [brand]) in Quarto
     # 1.10, which merges the two into an invalid value.
     theme: cosmo
+    # Plausible analytics on every page. A paper's own include-in-header is
+    # added after this one, not replaced (checked with Quarto 1.10.18).
+    include-in-header:
+      - text: |
+          <script async src="https://track.mitchelloharawild.com/js/pa-aWpgzFOAuZGOcem1w1yaJ.js"></script>
+          <script>
+            window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+            plausible.init()
+          </script>
 
 google-scholar: true          # citation_* meta tags from each paper's metadata
 filters:
